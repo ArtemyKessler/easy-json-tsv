@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JSON to TSV</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        max-width: 900px;
+        margin: 40px auto;
+        padding: 0 16px;
+        line-height: 1.4;
+      }
+
+      h1 {
+        margin-bottom: 20px;
+      }
+
+      label {
+        display: block;
+        margin-bottom: 8px;
+        font-weight: 600;
+      }
+
+      input,
+      textarea,
+      button {
+        width: 100%;
+        box-sizing: border-box;
+        font: inherit;
+      }
+
+      input,
+      textarea {
+        padding: 12px;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        margin-bottom: 16px;
+      }
+
+      textarea {
+        min-height: 280px;
+        resize: vertical;
+      }
+
+      button {
+        padding: 14px 16px;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+
+      .status {
+        margin-top: 16px;
+        padding: 12px;
+        border-radius: 8px;
+        white-space: pre-wrap;
+      }
+
+      .status.success {
+        background: #eaf8ea;
+        color: #1f6b2a;
+      }
+
+      .status.error {
+        background: #fdecec;
+        color: #a12626;
+      }
+
+      .hint {
+        color: #666;
+        margin-bottom: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>JSON to TSV</h1>
+
+    <div class="hint">
+      Вставь JSON, укажи префикс и нажми <b>Обработать</b>. Готовый TSV скопируется в буфер обмена.
+    </div>
+
+    <label for="prefix">Префикс</label>
+    <input id="prefix" type="text" placeholder="Например: pages.mint" />
+
+    <label for="jsonInput">JSON</label>
+    <textarea id="jsonInput" placeholder='{"modal":{"loading":{"title":"Minting {{amount}} NFT..."}}}'></textarea>
+
+    <button id="processBtn" type="button">Обработать</button>
+
+    <div id="status" class="status" style="display: none"></div>
+
+    <script>
+      function flattenJsonToTable(input, options = {}) {
+        const { prefix = '', includeArrays = true } = options;
+        const rows = [];
+
+        function walk(value, path) {
+          const isPrimitive =
+            value === null ||
+            typeof value === 'string' ||
+            typeof value === 'number' ||
+            typeof value === 'boolean';
+
+          if (isPrimitive) {
+            const normalizedPrefix = prefix.replace(/\.+$/, '');
+            const fullKey = [...(normalizedPrefix ? [normalizedPrefix] : []), ...path].join('.');
+            rows.push({ key: fullKey, value });
+            return;
+          }
+
+          if (Array.isArray(value)) {
+            if (!includeArrays) return;
+
+            value.forEach((item, index) => {
+              walk(item, [...path, String(index)]);
+            });
+            return;
+          }
+
+          Object.entries(value).forEach(([nestedKey, nestedValue]) => {
+            walk(nestedValue, [...path, nestedKey]);
+          });
+        }
+
+        walk(input, []);
+        return rows;
+      }
+
+      function toTSV(rows, withHeader = false) {
+        const lines = rows.map((row) => {
+          const key = String(row.key).replace(/\t/g, ' ').replace(/\n/g, ' ');
+          const value = String(row.value ?? '').replace(/\t/g, ' ').replace(/\n/g, ' ');
+          return `${key}\t${value}`;
+        });
+
+        if (withHeader) {
+          lines.unshift('Key\tValue');
+        }
+
+        return lines.join('\n');
+      }
+
+      async function copyToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          return;
+        }
+
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        document.execCommand('copy');
+        textarea.remove();
+      }
+
+      const prefixInput = document.getElementById('prefix');
+      const jsonInput = document.getElementById('jsonInput');
+      const processBtn = document.getElementById('processBtn');
+      const status = document.getElementById('status');
+
+      function showStatus(message, type) {
+        status.textContent = message;
+        status.className = `status ${type}`;
+        status.style.display = 'block';
+      }
+
+      processBtn.addEventListener('click', async () => {
+        try {
+          const prefix = prefixInput.value.trim();
+          let rawJson = jsonInput.value.trim();
+
+          if (!rawJson) {
+            showStatus('Вставь JSON в textarea.', 'error');
+            return;
+          }
+
+          if (!rawJson.startsWith('{') && !rawJson.startsWith('[')) {
+            rawJson = `{${rawJson}}`;
+          }
+
+          if (rawJson.startsWith('{') && !rawJson.endsWith('}')) {
+            rawJson = rawJson + '}';
+          }
+
+          if (rawJson.startsWith('[') && !rawJson.endsWith(']')) {
+            rawJson = rawJson + ']';
+          }
+
+          const parsed = JSON.parse(rawJson);
+          const rows = flattenJsonToTable(parsed, { prefix });
+          const tsv = toTSV(rows, false);
+
+          await copyToClipboard(tsv);
+
+          showStatus(
+            `Готово.\nСкопировано строк: ${rows.length}\n\nПервые строки:\n${tsv
+              .split('\n')
+              .slice(0, 5)
+              .join('\n')}`,
+            'success',
+          );
+        } catch (error) {
+          showStatus(`Ошибка: ${error.message}`, 'error');
+        }
+      });
+    </script>
+  </body>
+</html>
